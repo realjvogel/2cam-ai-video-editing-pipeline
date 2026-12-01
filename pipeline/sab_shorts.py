@@ -208,8 +208,19 @@ elif kind == 'moment':
     run(['-i', O + f'/{name}_bed.wav', '-i', O + f'/{name}_dlg.wav', '-filter_complex', '[0:a][1:a]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.8', '-ar', '48000', '-y', O + f'/{name}_audio.wav'])
     enc = ['-r', '24', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p']
     run(['-loop', '1', '-t', str(OPEN), '-i', O + f'/open_{STYLE}.png', '-vf', f'fade=t=out:st={OPEN - 0.2}:d=0.2:color=white'] + enc + ['-y', O + f'/{name}_v_open.mp4'])
-    vf = (('hflip,vflip,' if prep['flip_front'] else '') + f"fps=24,crop={cw}:{ch}:{x0}:{y0},scale={VW}:{VH}:flags=lanczos,fade=t=in:d=0.2:color=white,subtitles={O}/{name}.ass:fontsdir={FONTS}")
-    run(['-ss', str(a + off), '-t', str(dur_m), '-i', front, '-an', '-vf', vf] + enc + ['-y', O + f'/{name}_v_mid.mp4'])
+    # optional cutaways (SAB_MOMENT_BROLL=<json>): [[dlg_t0, dlg_t1, src_file, src_t0, speed, "w:h:x:y"], ...] -- e.g. the overhead
+    # camera on the kid's paper while he draws what he's talking about; the dialogue keeps running underneath, captions stay on top
+    broll = json.load(open(os.environ['SAB_MOMENT_BROLL'])) if os.environ.get('SAB_MOMENT_BROLL') else []
+    ins = ['-ss', str(a + off), '-t', str(dur_m), '-i', front]
+    fc = (('hflip,vflip,' if prep['flip_front'] else '') + f"fps=24,crop={cw}:{ch}:{x0}:{y0},scale={VW}:{VH}:flags=lanczos,setsar=1")
+    fc = f"[0:v]{fc}[v0]"; last = 'v0'
+    for k, (t0, t1, src, s0, sp, crop) in enumerate(broll):
+        ins += ['-ss', str(s0), '-t', str((t1 - t0) * sp + 0.5), '-i', raw(src)]
+        fc += (f";[{k + 1}:v]crop={crop},scale={VW}:{VH}:flags=lanczos,setsar=1,setpts=(PTS-STARTPTS)/{sp}+{t0 - a}/TB,fps=24[b{k}]"
+               f";[{last}][b{k}]overlay=0:0:eof_action=pass:enable='between(t,{t0 - a},{t1 - a})'[v{k + 1}]")
+        last = f'v{k + 1}'
+    fc += f";[{last}]fade=t=in:d=0.2:color=white,subtitles={O}/{name}.ass:fontsdir={FONTS}[vout]"
+    run(ins + ['-filter_complex', fc, '-map', '[vout]', '-an', '-t', str(dur_m)] + enc + ['-y', O + f'/{name}_v_mid.mp4'])
     run(['-loop', '1', '-t', str(END), '-i', O + f'/end_{STYLE}.png', '-vf', 'fade=t=in:d=0.3'] + enc + ['-y', O + f'/{name}_v_end.mp4'])
     open(O + f'/{name}_list.txt', 'w').write(''.join(f"file '{O}/{name}_v_{k}.mp4'\n" for k in ('open', 'mid', 'end')))
     out = f'{O}/{slug}-{name}-{STYLE}.mp4'
